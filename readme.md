@@ -64,8 +64,6 @@ Runs 5 SQL analytics queries, exports raw CSVs and Tableau-ready CSVs:
 ### Tableau Dashboard
 Interactive dashboard published on Tableau Public covering revenue concentration, contract type breakdown, volume trends, MoM change, and volume forecast.
 
-🔗 **[View Live Dashboard](#)** ← add your Tableau Public link here
-
 ---
 
 ## Setup
