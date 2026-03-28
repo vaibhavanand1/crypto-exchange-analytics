@@ -1,0 +1,6 @@
+contract_type,num_contracts,total_turnover_usd,avg_turnover_usd,pct_of_total
+perpetual_futures,175,2090396088.76,11945120.51,47.67
+call_options,460,1376616530.77,2992644.63,31.39
+put_options,421,885488839.94,2103298.91,20.19
+move_options,11,32821409.27,2983764.48,0.75
+spot,4,53210.97,13302.74,0.0

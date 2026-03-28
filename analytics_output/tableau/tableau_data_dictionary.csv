@@ -1,0 +1,6 @@
+Tableau_File,Use_In_Tableau,Rows
+revenue_concentration_tableau.csv,80/20 turnover concentration,30
+contract_type_breakdown_tableau.csv,Futures vs options vs perpetuals mix,5
+daily_volume_trends_tableau.csv,Line charts: volume & 7D rolling by contract,1682
+anomaly_flags_tableau.csv,Highlight contracts with volume spikes,1
+month_over_month_tableau.csv,MoM volume change by contract,20
