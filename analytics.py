@@ -1,37 +1,22 @@
-"""
-Delta Exchange — SQL analytics to CSV (tickers + candles).
-"""
-from __future__ import annotations
-
 import os
 
 import pandas as pd
 from sqlalchemy import create_engine, inspect, text
 
-# ─────────────────────────────────────────
-# CONFIGURATION
-# ─────────────────────────────────────────
 PG_CONNECTION = "postgresql://localhost/delta_analytics"
 engine = create_engine(PG_CONNECTION)
 OUT_DIR = "analytics_output"
 TABLEAU_DIR = os.path.join(OUT_DIR, "tableau")
 
 
-def _iso_date_series(s: pd.Series) -> pd.Series:
+def _iso_date_series(s):
     if s.empty:
         return s
     dt = pd.to_datetime(s, utc=True, errors="coerce")
     return dt.dt.strftime("%Y-%m-%d")
 
 
-def write_tableau_analytics(
-    concentration_df: pd.DataFrame,
-    breakdown_df: pd.DataFrame,
-    trends_df: pd.DataFrame,
-    anomaly_df: pd.DataFrame,
-    mom_df: pd.DataFrame,
-) -> None:
-    """Extra CSVs for Tableau: clear labels, ISO dates, under analytics_output/tableau/."""
+def write_tableau_analytics(concentration_df, breakdown_df, trends_df, anomaly_df, mom_df):
     os.makedirs(TABLEAU_DIR, exist_ok=True)
 
     if not concentration_df.empty:
@@ -134,11 +119,10 @@ def write_tableau_analytics(
     pd.DataFrame(index_rows).to_csv(
         os.path.join(TABLEAU_DIR, "tableau_data_dictionary.csv"), index=False
     )
+    print(f"[OK] Tableau CSVs in {TABLEAU_DIR}/")
 
-    print(f"[OK] Tableau-ready CSVs: ./{TABLEAU_DIR}/")
 
-
-def table_columns(table: str) -> set[str]:
+def table_columns(table):
     try:
         insp = inspect(engine)
         return {c["name"] for c in insp.get_columns(table)}
@@ -146,27 +130,24 @@ def table_columns(table: str) -> set[str]:
         return set()
 
 
-def run_query(sql: str) -> pd.DataFrame:
+def run_query(sql):
     with engine.connect() as conn:
         return pd.read_sql_query(text(sql), conn)
 
 
-def require_columns(table: str, needed: list[str]) -> bool:
+def require_columns(table, needed):
     have = table_columns(table)
     if not have:
-        print(f"[FAIL] table '{table}' not found or empty metadata")
+        print(f"[FAIL] table '{table}' not found — run fetch_data.py first")
         return False
     missing = [c for c in needed if c not in have]
     if missing:
-        print(f"[FAIL] '{table}' missing columns: {missing} (have: {sorted(have)})")
+        print(f"[FAIL] '{table}' missing columns: {missing}")
         return False
     return True
 
 
-# ─────────────────────────────────────────
-# ANALYTICS 1 — REVENUE CONCENTRATION
-# ─────────────────────────────────────────
-def revenue_concentration() -> pd.DataFrame:
+def revenue_concentration():
     sql = """
         SELECT
             symbol,
@@ -192,17 +173,14 @@ def revenue_concentration() -> pd.DataFrame:
         LIMIT 30
     """
     df = run_query(sql)
-    print("\n[1] REVENUE CONCENTRATION (top 30)")
+    print("\n[1] revenue concentration (top 30)")
     print(f"    rows={len(df)}")
     if not df.empty:
         print(df.head(8).to_string(index=False))
     return df
 
 
-# ─────────────────────────────────────────
-# ANALYTICS 2 — CONTRACT TYPE BREAKDOWN
-# ─────────────────────────────────────────
-def contract_type_breakdown() -> pd.DataFrame:
+def contract_type_breakdown():
     sql = """
         SELECT
             contract_type,
@@ -220,17 +198,14 @@ def contract_type_breakdown() -> pd.DataFrame:
         ORDER BY total_turnover_usd DESC
     """
     df = run_query(sql)
-    print("\n[2] CONTRACT TYPE BREAKDOWN")
+    print("\n[2] contract type breakdown")
     print(f"    rows={len(df)}")
     if not df.empty:
         print(df.to_string(index=False))
     return df
 
 
-# ─────────────────────────────────────────
-# ANALYTICS 3 — DAILY VOLUME + 7D ROLLING
-# ─────────────────────────────────────────
-def daily_volume_trends() -> pd.DataFrame:
+def daily_volume_trends():
     sql = """
         WITH daily AS (
             SELECT
@@ -267,17 +242,15 @@ def daily_volume_trends() -> pd.DataFrame:
     """
     df = run_query(sql)
     n_sym = df["symbol"].nunique() if not df.empty and "symbol" in df.columns else 0
-    print("\n[3] DAILY VOLUME TRENDS")
+    print("\n[3] daily volume trends")
     print(f"    rows={len(df)}, symbols={n_sym}")
     if not df.empty:
         print(df.head(15).to_string(index=False))
     return df
 
 
-# ─────────────────────────────────────────
-# ANALYTICS 4 — ANOMALIES (latest day vs prior 7d avg)
-# ─────────────────────────────────────────
-def anomaly_detection() -> pd.DataFrame:
+def anomaly_detection():
+    # latest day vs the 7 days before it (not including today)
     sql = """
         WITH daily AS (
             SELECT
@@ -317,17 +290,14 @@ def anomaly_detection() -> pd.DataFrame:
         ORDER BY volume_spike_ratio DESC NULLS LAST
     """
     df = run_query(sql)
-    print("\n[4] ANOMALY DETECTION (latest > 2x prior-7d avg)")
+    print("\n[4] volume spikes (latest day > 2x prior 7d avg)")
     print(f"    rows={len(df)}")
     if not df.empty:
         print(df.to_string(index=False))
     return df
 
 
-# ─────────────────────────────────────────
-# ANALYTICS 5 — MONTH-OVER-MONTH
-# ─────────────────────────────────────────
-def month_over_month() -> pd.DataFrame:
+def month_over_month():
     sql = """
         WITH monthly AS (
             SELECT
@@ -361,19 +331,15 @@ def month_over_month() -> pd.DataFrame:
         ORDER BY mom_change_pct DESC NULLS LAST
     """
     df = run_query(sql)
-    print("\n[5] MONTH-OVER-MONTH VOLUME")
+    print("\n[5] month-over-month volume")
     print(f"    rows={len(df)}")
     if not df.empty:
         print(df.head(20).to_string(index=False))
     return df
 
 
-# ─────────────────────────────────────────
-# MAIN
-# ─────────────────────────────────────────
 if __name__ == "__main__":
-    print("Delta Exchange — analytics\n")
-
+    print("analytics\n")
     os.makedirs(OUT_DIR, exist_ok=True)
 
     if not require_columns(
@@ -395,7 +361,7 @@ if __name__ == "__main__":
     anomaly_df.to_csv(os.path.join(OUT_DIR, "anomaly_flags.csv"), index=False)
     mom_df.to_csv(os.path.join(OUT_DIR, "month_over_month.csv"), index=False)
 
-    print(f"\n[OK] CSVs written to ./{OUT_DIR}/")
+    print(f"\n[OK] CSVs written to {OUT_DIR}/")
     write_tableau_analytics(
         concentration_df, breakdown_df, trends_df, anomaly_df, mom_df
     )

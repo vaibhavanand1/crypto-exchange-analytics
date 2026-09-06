@@ -1,8 +1,3 @@
-"""
-XGBoost next-day volume forecast for top 5 contracts by total candle volume.
-"""
-from __future__ import annotations
-
 import os
 
 import numpy as np
@@ -17,7 +12,7 @@ TABLEAU_DIR = os.path.join(OUT_DIR, "tableau")
 OUT_CSV = os.path.join(OUT_DIR, "forecasts.csv")
 
 
-def table_ok() -> bool:
+def table_ok():
     try:
         insp = inspect(engine)
         return "candles_history" in insp.get_table_names()
@@ -25,7 +20,7 @@ def table_ok() -> bool:
         return False
 
 
-def load_candles() -> pd.DataFrame:
+def load_candles():
     sql = """
         SELECT symbol, time, volume::NUMERIC AS volume
         FROM candles_history
@@ -35,8 +30,7 @@ def load_candles() -> pd.DataFrame:
         return pd.read_sql_query(text(sql), conn)
 
 
-def load_launch_dates() -> pd.Series:
-    """symbol -> first launch_time if column exists on products."""
+def load_launch_dates():
     try:
         insp = inspect(engine)
         if "products" not in insp.get_table_names():
@@ -44,22 +38,19 @@ def load_launch_dates() -> pd.Series:
         cols = {c["name"] for c in insp.get_columns("products")}
         if "symbol" not in cols or "launch_time" not in cols:
             return pd.Series(dtype="datetime64[ns, UTC]")
-        df = pd.read_sql_query(
-            text("SELECT symbol, launch_time FROM products"),
-            engine,
-        )
+        df = pd.read_sql_query(text("SELECT symbol, launch_time FROM products"), engine)
         df["launch_time"] = pd.to_datetime(df["launch_time"], utc=True, errors="coerce")
         return df.dropna(subset=["launch_time"]).drop_duplicates("symbol").set_index("symbol")["launch_time"]
     except Exception:
         return pd.Series(dtype="datetime64[ns, UTC]")
 
 
-def top_n_symbols(df: pd.DataFrame, n: int = 5) -> list[str]:
+def top_n_symbols(df, n=5):
     vol = df.groupby("symbol")["volume"].sum().sort_values(ascending=False)
     return vol.head(n).index.tolist()
 
 
-def build_features(g: pd.DataFrame, launch: pd.Timestamp | None) -> pd.DataFrame:
+def build_features(g, launch):
     g = g.sort_values("time").copy()
     g["volume"] = pd.to_numeric(g["volume"], errors="coerce").fillna(0.0)
     g["dow"] = g["time"].dt.dayofweek.astype(float)
@@ -74,11 +65,8 @@ def build_features(g: pd.DataFrame, launch: pd.Timestamp | None) -> pd.DataFrame
     return g.dropna(subset=["y_next"])
 
 
-def train_and_predict_last_14(g: pd.DataFrame) -> tuple[pd.DataFrame, float]:
-    """
-    Train on all rows except last 14 (by time), predict those 14 next-day volumes.
-    Features exclude target; predict y_next for last 14 rows using prior history only.
-    """
+def train_and_predict_last_14(g):
+    """walk-forward: for each of the last 14 days, train on everything before that row."""
     g = g.sort_values("time").reset_index(drop=True)
     if len(g) < 30:
         return pd.DataFrame(), float("nan")
@@ -125,22 +113,17 @@ def train_and_predict_last_14(g: pd.DataFrame) -> tuple[pd.DataFrame, float]:
     return out, mae
 
 
-def write_tableau_forecasts(out: pd.DataFrame, mae_by_symbol: pd.DataFrame) -> None:
-    """Tableau-friendly CSVs: labeled columns, ISO dates, error metrics."""
+def write_tableau_forecasts(out, mae_by_symbol):
     os.makedirs(TABLEAU_DIR, exist_ok=True)
     t = out.copy()
     t["Feature_Date"] = pd.to_datetime(t["time"], utc=True, errors="coerce").dt.strftime("%Y-%m-%d")
-    t["Target_Date"] = (pd.to_datetime(t["time"], utc=True, errors="coerce") + pd.Timedelta(days=1)).dt.strftime(
-        "%Y-%m-%d"
-    )
+    t["Target_Date"] = (
+        pd.to_datetime(t["time"], utc=True, errors="coerce") + pd.Timedelta(days=1)
+    ).dt.strftime("%Y-%m-%d")
     t["Abs_Error"] = (t["actual_next_day_volume"] - t["predicted_next_day_volume"]).abs()
     act = t["actual_next_day_volume"].astype(float)
     pred = t["predicted_next_day_volume"].astype(float)
-    t["Pct_Error"] = np.where(
-        np.abs(act) > 1e-9,
-        100.0 * (act - pred) / act,
-        np.nan,
-    )
+    t["Pct_Error"] = np.where(np.abs(act) > 1e-9, 100.0 * (act - pred) / act, np.nan)
     t = t.rename(
         columns={
             "symbol": "Symbol",
@@ -168,22 +151,21 @@ def write_tableau_forecasts(out: pd.DataFrame, mae_by_symbol: pd.DataFrame) -> N
         [
             {
                 "Tableau_File": "forecasts_detail_tableau.csv",
-                "Use_In_Tableau": "Actual vs predicted next-day volume (dual axis / scatter)",
+                "Use_In_Tableau": "Actual vs predicted next-day volume",
                 "Rows": len(out),
             },
             {
                 "Tableau_File": "forecast_mae_summary_tableau.csv",
-                "Use_In_Tableau": "Bar chart: MAE by contract",
+                "Use_In_Tableau": "MAE by contract",
                 "Rows": len(mae_by_symbol),
             },
         ]
     ).to_csv(os.path.join(TABLEAU_DIR, "forecast_tableau_data_dictionary.csv"), index=False)
+    print(f"[OK] Tableau forecast CSVs in {TABLEAU_DIR}/")
 
-    print(f"[OK] Tableau forecast CSVs: ./{TABLEAU_DIR}/")
 
-
-def main() -> None:
-    print("Delta Exchange — forecast\n")
+def main():
+    print("forecast\n")
 
     if not table_ok():
         print("[FAIL] candles_history missing — run fetch_data.py first")
@@ -205,20 +187,20 @@ def main() -> None:
         print("[FAIL] no symbols")
         raise SystemExit(1)
 
-    all_rows: list[pd.DataFrame] = []
-    mae_rows: list[dict] = []
+    all_rows = []
+    mae_rows = []
     for sym in symbols:
         sub = df[df["symbol"] == sym]
         launch = launches.get(sym) if sym in launches.index else None
         feat = build_features(sub, launch)
         pred_df, mae = train_and_predict_last_14(feat)
         if pred_df.empty:
-            print(f"[{sym}] MAE=n/a (insufficient rows)")
+            print(f"[{sym}] skipped, not enough history")
             continue
         pred_df.insert(0, "symbol", sym)
         all_rows.append(pred_df)
         mae_rows.append({"Symbol": sym, "MAE_Last_14_Next_Day": mae, "Forecast_Rows": len(pred_df)})
-        print(f"[{sym}] MAE (last-14 next-day): {mae:.4f}")
+        print(f"[{sym}] MAE last 14 days: {mae:.4f}")
         print(pred_df.head(3).to_string(index=False))
 
     if not all_rows:
